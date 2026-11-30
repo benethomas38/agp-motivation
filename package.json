@@ -1,0 +1,6 @@
+{
+  "name": "spot",
+  "private": true,
+  "description": "Appli de motivation sportive entre potes (PWA + PocketBase)",
+  "scripts": { "test": "node --test" }
+}
