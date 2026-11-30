@@ -1,152 +1,128 @@
-# Mise en ligne sur le VPS OVH
+# Mise en ligne sur le VPS OVH (agp.benethomas.fr)
 
-Tout se fait une seule fois, sauf l'étape 6 (une commande à chaque mise à jour).
-Remplace `app.mondomaine.fr`, `ubuntu` et `203.0.113.10` par tes valeurs.
+## Architecture : trois projets séparés
 
-## 1. Voir ce qui tourne déjà sur le VPS
-
-Connecte-toi (`ssh ubuntu@203.0.113.10`) puis lance :
-
-```bash
-lsb_release -ds; uname -m                      # système et architecture (x86_64 ou aarch64)
-sudo ss -ltnp                                  # ports ouverts et programmes qui les écoutent
-systemctl list-units --type=service --state=running | grep -Ei 'nginx|apache|httpd|caddy|docker'
-ls /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null
-sudo nginx -T 2>/dev/null | grep -E 'server_name|listen' | sort -u
-docker ps 2>/dev/null
-df -h /; free -h
+```
+Internet ──► proxy (Caddy, ports 80/443, HTTPS)      ~/proxy
+               ├── benethomas.fr      ──► vue-doc-rag      ~/vue-doc-rag
+               └── agp.benethomas.fr  ──► AGP Motivation   ~/agp-motivation
 ```
 
-Ce qu'il faut regarder :
-- **Qui écoute sur les ports 80 et 443.** Si c'est `nginx`, le script d'installation s'applique tel quel. Si c'est `apache2` ou `caddy`, voir la section « Autres serveurs web » en bas.
-- **Le port 8090** doit être libre (AGP Motivation n'écoute qu'en local, derrière Nginx). S'il est pris, passe un autre port au script (3e argument).
-- **Docker** : si ton site tourne dans un conteneur qui publie les ports 80/443, envoie-moi la sortie et j'adapte.
+- **proxy** : un seul Caddy pour tout le VPS. Chaque site = un fichier dans `~/proxy/sites/`.
+- **vue-doc-rag** et **AGP Motivation** : chacun ses conteneurs, ses données, son déploiement. Ils rejoignent le réseau Docker `proxy` et n'ouvrent aucun port sur Internet.
+- Modifier, redéployer, arrêter ou casser l'un **ne touche pas l'autre**. Seul le proxy est commun, et on n'y touche que pour ajouter une adresse.
 
-Le site existant n'est pas modifié : AGP Motivation a son propre fichier de site Nginx, limité au sous-domaine.
+## 0. Séparer le proxy de vue-doc-rag (une seule fois)
 
-## 2. DNS du sous-domaine
+Aujourd'hui, le Caddy est dans le projet vue-doc-rag. On le sort dans son propre projet. **Coupure de ton site : environ une minute.**
 
-Espace client OVH → *Web Cloud* → *Noms de domaine* → ton domaine → *Zone DNS* → *Ajouter une entrée* :
-- type **A**, sous-domaine `app`, cible : l'IPv4 du VPS ;
-- si le VPS a une IPv6, ajoute aussi une entrée **AAAA**.
+1. Dans le dépôt **vue-doc-rag** sur ton PC, remplace `docker-compose.yml` par la version sans Caddy (le service `app` rejoint le réseau `proxy`), supprime `Caddyfile`, puis commit et push.
+2. Envoie le projet proxy sur le VPS, depuis `C:\Users\tulam\projet` :
+   ```powershell
+   scp -r proxy ubuntu@benethomas.fr:~/proxy
+   ```
+3. Sur le VPS :
+   ```bash
+   docker network create proxy
+   cd ~/vue-doc-rag && git pull && docker compose up -d --remove-orphans   # retire l'ancien Caddy
+   cd ~/proxy && chmod +x reload.sh && docker compose up -d                 # nouveau Caddy commun
+   docker compose logs -f                                                   # Ctrl+C quand les certificats sont obtenus
+   ```
+4. Vérifie que `https://benethomas.fr` répond.
 
-Vérifie depuis ton PC (quelques minutes à quelques heures) : `nslookup app.mondomaine.fr` doit renvoyer l'IP du VPS.
+En cas de problème : `cd ~/proxy && docker compose down`, puis `cd ~/vue-doc-rag && git checkout HEAD~1 -- docker-compose.yml Caddyfile && docker compose up -d` remet l'ancien fonctionnement.
 
-## 3. Clé SSH (pour déployer sans mot de passe)
+## 1. DNS
+
+Espace client OVH → *Web Cloud* → *Noms de domaine* → `benethomas.fr` → *Zone DNS* → *Ajouter une entrée* :
+- type **A**, sous-domaine `agp`, cible : l'IPv4 du VPS (la même que l'entrée A de `benethomas.fr`) ;
+- si `benethomas.fr` a aussi une entrée **AAAA**, ajoute-la pour `agp` avec la même IPv6.
+
+Vérifie depuis ton PC : `nslookup agp.benethomas.fr` doit renvoyer l'IP du VPS (quelques minutes à quelques heures).
+**Attends que ça réponde avant l'étape 4**, sinon Caddy ne pourra pas obtenir le certificat (il réessaie, mais autant partir propre).
+
+## 2. Clé SSH (pour déployer sans mot de passe)
 
 Dans PowerShell sur ton PC :
 
 ```powershell
 ssh-keygen -t ed25519            # Entrée partout si tu n'as pas déjà de clé
-type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh ubuntu@203.0.113.10 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
-ssh ubuntu@203.0.113.10 "sudo -n true && echo sudo OK"
+type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh ubuntu@benethomas.fr "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+ssh ubuntu@benethomas.fr "echo connexion OK"
 ```
 
-La dernière commande doit afficher `sudo OK` (sur les VPS OVH, l'utilisateur `ubuntu` ou `debian` a sudo sans mot de passe). Sinon, le déploiement te demandera ton mot de passe sudo : c'est normal.
+Si `benethomas.fr` passe par un proxy (Cloudflare…) et que SSH ne répond pas, remplace `benethomas.fr` par l'IP du VPS, ici et dans `scripts\deploy.env`.
 
-## 4. Installation initiale
+## 3. Installation initiale
 
-Depuis le dossier du projet sur ton PC :
+Depuis `C:\Users\tulam\projet\spot` :
 
 ```powershell
-scp -r deploy ubuntu@203.0.113.10:~/spot-deploy
-ssh -t ubuntu@203.0.113.10 "sudo bash ~/spot-deploy/setup-vps.sh app.mondomaine.fr ton@email.fr"
+scp deploy/docker/setup.sh ubuntu@benethomas.fr:~/agp-setup.sh
+ssh -t ubuntu@benethomas.fr "bash ~/agp-setup.sh agp.benethomas.fr ton@email.fr"
 ```
 
-Le script installe PocketBase 0.40.6 dans `/opt/spot`, Node.js 18+ si besoin, génère les clés des notifications (`/opt/spot/push.env`, à ne jamais partager), crée les services `spot` et `agp-push` (redémarrage automatique), le site Nginx et le certificat Let's Encrypt (renouvelé automatiquement par certbot).
+Le script crée `/home/ubuntu/agp-motivation` et génère les clés des notifications dans `agp-motivation/agp.env` (à garder et ne jamais partager : si elles changent, chacun doit réactiver les notifications). Il ne touche à rien d'autre et peut être relancé sans risque.
 
-Le script peut être relancé sans risque : il garde les clés et les données existantes. **Si tu l'avais déjà lancé avec une version précédente, relance-le une fois** (avec `scp -r deploy …` d'abord) pour installer le service de notifications.
+L'adresse `agp.benethomas.fr` est déjà déclarée dans `~/proxy/sites/agp.caddy` (envoyé à l'étape 0). Si tu as installé le proxy avant de créer l'entrée DNS, lance `~/proxy/reload.sh` une fois le DNS en place.
 
-> Garde `push.env` : si les clés changent, chacun devra réactiver les notifications sur son téléphone.
+## 4. Premier déploiement
 
-## 5. Premier déploiement
-
-Copie `scripts\deploy.env.example` en `scripts\deploy.env`, remplis `TARGET`, puis :
+`scripts\deploy.env` est déjà rempli (`ubuntu@benethomas.fr`, `/home/ubuntu/agp-motivation`). Lance :
 
 ```powershell
 .\scripts\deploy.ps1
 ```
 
-Ensuite crée ton compte de **superadmin PocketBase** (accès au tableau de bord technique) :
+La première fois, le VPS construit l'image PocketBase et télécharge Node (1 à 2 minutes). Puis :
 
 ```powershell
-ssh -t ubuntu@203.0.113.10 "sudo -u spot /opt/spot/pocketbase superuser upsert ton@email.fr UnMotDePasseSolide --dir=/opt/spot/pb_data"
+ssh -t ubuntu@benethomas.fr "docker exec agp-pocketbase /pb/pocketbase superuser upsert ton@email.fr UnMotDePasseSolide"
 ```
 
-Le tableau de bord est sur `https://app.mondomaine.fr/_/`. Vérifie dans *Settings → Application* que l'URL est bien `https://app.mondomaine.fr` (elle sert dans les liens des e-mails).
+C'est ton compte **superadmin PocketBase** (tableau de bord technique) : `https://agp.benethomas.fr/_/`.
+Vérifie dans *Settings → Application* que l'URL est `https://agp.benethomas.fr` (elle sert dans les liens des e-mails).
 
-## 6. Mettre à jour l'appli
+Ensuite, **crée ton compte dans l'appli en premier** : le premier compte devient admin. Puis définis un code d'invitation (*Profil → Administration → Paramètres → Inscription*) et donne-le à tes potes.
+
+## 5. Mettre à jour l'appli
 
 ```powershell
 .\scripts\deploy.ps1
 ```
 
-Le script lance les tests, envoie le code, fait une copie de la base (`/opt/spot/predeploy`, 5 gardées), remplace le code, redémarre et vérifie que le service tourne. Les migrations de base s'appliquent toutes seules au redémarrage.
+Le script lance les tests, envoie le code, arrête PocketBase, copie la base (`agp-motivation/predeploy`, 5 gardées), remplace le code, relance les conteneurs et vérifie qu'ils tournent. Les migrations de base s'appliquent toutes seules au démarrage.
 
-## 7. Premier admin de l'appli
+## 6. E-mails (Gmail gratuit)
 
-**Le tout premier compte créé dans l'appli devient admin automatiquement.** Crée donc le tien en premier.
-Ensuite, *Profil → Administration → Membres* permet de nommer d'autres admins.
-En secours, dans le tableau de bord PocketBase : collection `users` → ton compte → champ `role` = `admin`.
+1. Crée un compte Gmail dédié (ex. `agp.motivation@gmail.com`) et active la validation en deux étapes.
+2. Sur <https://myaccount.google.com/apppasswords>, crée un mot de passe d'application « AGP Motivation » et copie les 16 caractères.
+3. Tableau de bord → *Settings → Mail settings* : sender name `AGP Motivation`, sender address = l'adresse Gmail ; *Use SMTP mail server* : host `smtp.gmail.com`, port `587`, TLS *Auto (StartTLS)*, username = l'adresse Gmail, password = le mot de passe d'application. Puis *Send test email*.
 
-Pense à définir un **code d'invitation** (*Administration → Paramètres → Inscription*) et à le donner à tes potes : sans lui, n'importe qui trouvant l'adresse pourrait s'inscrire.
+En secours, un admin peut fixer un nouveau mot de passe dans *Administration → Membres*.
 
-## 8. E-mails (Gmail gratuit)
+## 7. Sauvegardes
 
-1. Crée un compte Gmail dédié (ex. `spot.lespotes@gmail.com`) et active la validation en deux étapes.
-2. Va sur <https://myaccount.google.com/apppasswords>, crée un mot de passe d'application « AGP Motivation » et copie les 16 caractères.
-3. Tableau de bord PocketBase → *Settings → Mail settings* :
-   - Sender name : `AGP Motivation` ; Sender address : l'adresse Gmail ;
-   - active *Use SMTP mail server* : host `smtp.gmail.com`, port `587`, TLS : *Auto (StartTLS)*, username : l'adresse Gmail, password : le mot de passe d'application ;
-   - *Send test email* pour vérifier.
+- **Automatique** : tous les jours à 3 h (UTC), 14 gardées dans `agp-motivation/pb_data/backups`. Téléchargeables et restaurables dans *Settings → Backups* du tableau de bord.
+- **Avant chaque déploiement** : archive dans `agp-motivation/predeploy`.
+- De temps en temps, récupère une sauvegarde hors du VPS depuis le tableau de bord (*Settings → Backups → Download*).
 
-« Mot de passe oublié » envoie alors un lien qui ouvre l'appli sur l'écran « Nouveau mot de passe ». En secours, un admin peut fixer un nouveau mot de passe dans *Administration → Membres*.
-
-## 9. Sauvegardes
-
-- **Automatique** : tous les jours à 3 h (UTC), 14 sauvegardes gardées dans `/opt/spot/pb_data/backups`. Visibles, téléchargeables et restaurables dans *Settings → Backups* du tableau de bord.
-- **Avant chaque déploiement** : archive dans `/opt/spot/predeploy`.
-- Conseil : de temps en temps, récupère une sauvegarde hors du VPS :
-  `scp ubuntu@203.0.113.10:/opt/spot/pb_data/backups/*.zip .` (via `sudo cp` si besoin de droits).
-
-## 10. Au quotidien
+## 8. Au quotidien
 
 ```bash
-sudo systemctl status spot agp-push        # état de l'appli et du service de notifications
-sudo journalctl -u spot -u agp-push -f     # journal en direct
-sudo systemctl restart spot agp-push       # redémarrage
+cd ~/agp-motivation
+docker compose ps                 # état des deux conteneurs
+docker compose logs -f            # journal en direct (Ctrl+C pour quitter)
+docker compose restart            # redémarrage
 ```
 
 ## Notifications : ce qu'il faut savoir
 
-- **iPhone** : les notifications ne marchent qu'avec l'appli installée sur l'écran d'accueil (iOS 16.4+), puis *Profil → Notifications et rappels → Activer*. Ça doit être fait sur chaque téléphone, par un toucher (Apple l'impose).
-- **Android** : depuis Chrome, même bouton. Si rien n'arrive, vérifie que Chrome a le droit d'envoyer des notifications dans les réglages Android.
-- Les envois partent du VPS vers les serveurs d'Apple et Google : rien à ouvrir dans le pare-feu (connexions sortantes HTTPS).
-- Pour vérifier : `sudo journalctl -u agp-push -n 50` affiche les refus éventuels.
+- **iPhone** : uniquement avec l'appli installée sur l'écran d'accueil (iOS 16.4+), puis *Profil → Notifications et rappels → Activer*, sur chaque téléphone.
+- **Android** : depuis Chrome, même bouton. Si rien n'arrive, vérifie que Chrome a le droit d'envoyer des notifications.
+- Les envois partent du VPS vers les serveurs d'Apple et Google (connexions sortantes) : rien à ouvrir.
+- En cas de souci : `docker compose logs push`.
 
-## Autres serveurs web
+## Retirer AGP Motivation un jour
 
-**Apache** (`a2enmod proxy proxy_http headers` puis un VirtualHost dédié, et `certbot --apache -d app.mondomaine.fr`) :
-
-```apache
-<VirtualHost *:80>
-  ServerName app.mondomaine.fr
-  ProxyPreserveHost On
-  RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"
-  ProxyPass / http://127.0.0.1:8090/ flushpackets=on timeout=360
-  ProxyPassReverse / http://127.0.0.1:8090/
-</VirtualHost>
-```
-
-**Caddy** (le HTTPS est automatique) :
-
-```caddy
-app.mondomaine.fr {
-  reverse_proxy 127.0.0.1:8090 {
-    header_up X-Real-IP {remote_host}
-    flush_interval -1
-  }
-}
-```
-
-Dans ces deux cas, le script s'arrête dès le début (il attend Nginx) : envoie-moi la sortie de l'étape 1 et je l'adapte à ton serveur.
+`cd ~/agp-motivation && docker compose down`, supprime `~/proxy/sites/agp.caddy`, puis `~/proxy/reload.sh`. vue-doc-rag n'est pas concerné.

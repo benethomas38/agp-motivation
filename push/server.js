@@ -90,7 +90,7 @@ if (require.main === module) {
     } catch (e) {
       res.writeHead(400); res.end(JSON.stringify({ error: e.message }));
     }
-  }).listen(port, "127.0.0.1", () => console.log(`Service push sur 127.0.0.1:${port}`));
+  }).listen(port, process.env.PUSH_HOST || "127.0.0.1", () => console.log(`Service push sur le port ${port}`));
 }
 
 module.exports = { generateKeys, encrypt, vapidAuth, sendAll };

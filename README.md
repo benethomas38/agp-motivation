@@ -17,7 +17,7 @@ PWA installable sur iPhone (iOS 16.4+) et Android, hébergée sur ton VPS, sans 
 | Logique serveur | Hooks JavaScript de PocketBase (`pb_hooks`) | Pas de service supplémentaire. |
 | Front | **PWA en JavaScript natif (modules ES), sans build** | Correction de la suggestion React + Vite : l'appli fait une dizaine d'écrans, un framework et une chaîne de build ajoutaient des dépendances et une étape de compilation pour peu de gain. Ici : zéro dépendance npm, le code déployé est le code écrit, PocketBase sert directement les fichiers. |
 | Règles du jeu | `pb_public/shared/rules.js`, **un seul fichier partagé** serveur + appli | Le serveur calcule l'XP qui fait foi ; l'appli réutilise exactement les mêmes fonctions pour l'aperçu. Aucune duplication. |
-| Reverse proxy | Nginx + Let's Encrypt (certbot) | Le plus probable sur ton VPS ; variantes Apache et Caddy dans `docs/VPS.md`. |
+| Hébergement | 2 conteneurs Docker derrière un Caddy commun (projet `proxy` séparé) | Ton VPS tourne déjà sous Docker + Caddy. Chaque appli reste indépendante ; Caddy gère le HTTPS automatiquement. |
 | Notifications | Web Push + clés VAPID, petit service Node **sans dépendance** (`push/server.js`) | Le moteur JavaScript de PocketBase n'a pas la cryptographie nécessaire (ECDH, AES-GCM, ECDSA). Le service tourne à côté, sur le VPS, en local uniquement ; son chiffrement est vérifié contre le vecteur officiel de la RFC 8291. |
 
 Toutes les valeurs métier (XP, coefficients, bonus, plafonds, niveaux, titres, objectif, contestation, durée de conservation des photos, catégories, textes, types de séance, exercices) sont **en base** et modifiables dans *Profil → Administration*. Les fichiers `pb_hooks/lib/defaults.js` et `exercises.js` ne servent qu'au premier remplissage.
@@ -44,7 +44,7 @@ pb_public/              l'appli (servie telle quelle)
   sw.js, manifest.webmanifest, icons/
 tests/                  52 tests Node : règles, logique serveur sur un faux PocketBase, chiffrement push
 scripts/                dev.ps1 (local), deploy.ps1 (mise en ligne)
-deploy/                 installation initiale du VPS (script, systemd, Nginx)
+deploy/docker/          Dockerfile PocketBase, compose.yml, setup.sh (installation initiale sur le VPS)
 docs/                   VPS.md (mise en ligne pas à pas), CHECKLIST.md (vérifications sur téléphone)
 ```
 

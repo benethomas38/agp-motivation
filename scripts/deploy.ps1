@@ -1,5 +1,5 @@
 ﻿# Met à jour AGP Motivation sur le VPS en une commande : .\scripts\deploy.ps1
-# Prérequis : scripts\deploy.env rempli (copie de deploy.env.example) et connexion SSH par clé vers le VPS.
+# Prérequis : scripts\deploy.env rempli, connexion SSH par clé, et deploy/docker/setup.sh lancé une fois sur le VPS.
 # Utilise ssh, scp et tar intégrés à Windows 10/11.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -16,27 +16,32 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
   if ($LASTEXITCODE -ne 0) { throw "Tests en échec : déploiement annulé." }
 }
 
-# 2. Archive du code (jamais les données locales)
-$archive = Join-Path $env:TEMP "spot-release.tgz"
-tar -czf $archive pb_hooks pb_migrations pb_public push
+# 2. Archive du code et de la config Docker (jamais les données locales)
+$archive = Join-Path $env:TEMP "agp-release.tgz"
+tar -czf $archive pb_hooks pb_migrations pb_public push -C deploy/docker Dockerfile compose.yml
 if ($LASTEXITCODE -ne 0) { throw "Création de l'archive impossible." }
 
-# 3. Envoi puis bascule côté serveur (copie de sécurité de la base avant chaque mise à jour)
-scp $archive "${Target}:/tmp/spot-release.tgz"
+# 3. Envoi, copie de sécurité de la base, remplacement du code, redémarrage des conteneurs
+scp $archive "${Target}:/tmp/agp-release.tgz"
 if ($LASTEXITCODE -ne 0) { throw "Envoi SCP impossible." }
 $remote = @"
 set -e
 cd $Dir
-sudo systemctl stop spot agp-push
-sudo mkdir -p predeploy && sudo tar -czf predeploy/pb_data-`$(date +%Y%m%d-%H%M%S).tgz --exclude=pb_data/backups pb_data
-ls -1t predeploy/*.tgz | tail -n +6 | xargs -r sudo rm --
-sudo rm -rf release && sudo mkdir release && sudo tar -xzf /tmp/spot-release.tgz -C release
-for d in pb_hooks pb_migrations pb_public push; do sudo rm -rf `$d; sudo mv release/`$d `$d; done
-sudo rm -rf release /tmp/spot-release.tgz
-sudo chown -R spot:spot $Dir
-sudo systemctl start spot agp-push
-sleep 2
-systemctl is-active --quiet spot && systemctl is-active --quiet agp-push && echo 'AGP Motivation est à jour et tourne.' || (sudo journalctl -u spot -u agp-push -n 40 --no-pager; exit 1)
+test -f agp.env || { echo 'Lance d abord deploy/docker/setup.sh sur le VPS (voir docs/VPS.md).'; exit 1; }
+docker stop agp-pocketbase >/dev/null 2>&1 || true
+mkdir -p predeploy
+if [ -f pb_data/data.db ]; then sudo tar -czf predeploy/pb_data-`$(date +%Y%m%d-%H%M%S).tgz --exclude=pb_data/backups pb_data; fi
+ls -1t predeploy/*.tgz 2>/dev/null | tail -n +6 | xargs -r sudo rm --
+rm -rf release && mkdir release && tar -xzf /tmp/agp-release.tgz -C release
+for d in pb_hooks pb_migrations pb_public push; do rm -rf `$d; mv release/`$d `$d; done
+mv -f release/Dockerfile release/compose.yml . && rm -rf release /tmp/agp-release.tgz
+docker compose up -d --build --remove-orphans
+sleep 5
+if [ "`$(docker inspect -f '{{.State.Running}}' agp-pocketbase)" = true ] && [ "`$(docker inspect -f '{{.State.Running}}' agp-push)" = true ]; then
+  echo 'AGP Motivation est à jour et tourne.'
+else
+  docker compose logs --tail 40; exit 1
+fi
 "@
 ssh -t $Target ($remote -replace "`r", "")
 if ($LASTEXITCODE -ne 0) { throw "La mise à jour a échoué sur le serveur (voir le journal ci-dessus)." }

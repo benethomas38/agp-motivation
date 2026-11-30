@@ -1,0 +1,32 @@
+# AGP Motivation : PocketBase + service de notifications.
+# Aucun port publié : le Caddy du projet "proxy" (commun à tous les sites du VPS) les joint par le réseau "proxy".
+name: agp
+services:
+  pocketbase:
+    build: .
+    container_name: agp-pocketbase
+    restart: unless-stopped
+    env_file: agp.env
+    environment:
+      PUSH_URL: http://agp-push:8091
+    volumes:
+      - ./pb_data:/pb/pb_data
+      - ./pb_hooks:/pb/pb_hooks:ro
+      - ./pb_migrations:/pb/pb_migrations:ro
+      - ./pb_public:/pb/pb_public:ro
+    networks: [web]
+  push:
+    image: node:20-alpine
+    container_name: agp-push
+    restart: unless-stopped
+    env_file: agp.env
+    environment:
+      PUSH_HOST: 0.0.0.0
+    command: ["node", "/app/server.js"]
+    volumes:
+      - ./push:/app:ro
+    networks: [web]
+networks:
+  web:
+    external: true
+    name: proxy
