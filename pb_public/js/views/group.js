@@ -61,7 +61,9 @@ export default {
   nav: "group",
   async render() {
     await loadFeed();
-    const users = [...state.users].sort((a, b) => weekOf(b).done - weekOf(a).done);
+    // Couloirs triés par avancement vers son propre objectif (pas en valeur brute)
+    const pct = (u) => { const w = weekOf(u); return Math.min(1, w.done / w.goal); };
+    const users = [...state.users].sort((a, b) => pct(b) - pct(a) || weekOf(b).done - weekOf(a).done);
     const start = R.weekStart(state.week), end = new Date(start.getTime() + 7 * 864e5);
     const daysLeft = Math.max(0, Math.ceil((end - Date.now()) / 864e5));
     const cheers = state.cfg.texts.cheers || [];

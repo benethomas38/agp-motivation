@@ -39,6 +39,27 @@
     return new Date(t - parisOffsetMin(t - 3600000) * 60000);
   }
 
+  // ---------- Heure réelle d'une séance (saisie après coup) ----------
+  /** Moment où la séance a été faite : maintenant par défaut, sinon l'heure indiquée si elle est
+   *  dans le passé (5 min de tolérance), dans le délai réglé et dans la semaine en cours.
+   *  Renvoie { date } ou { error }. La semaine en cours seulement : le récap et les gages restent justes. */
+  function resolveDoneAt(requested, now, maxHours) {
+    var n = new Date(now).getTime();
+    if (requested === undefined || requested === null || requested === "") return { date: new Date(n) };
+    var t = new Date(typeof requested === "string" ? requested.replace(" ", "T") : requested).getTime();
+    if (!isFinite(t)) return { error: "Heure de séance invalide." };
+    if (t > n + 5 * 60000) return { error: "La séance ne peut pas être dans le futur." };
+    if (t > n) t = n;
+    if (n - t > num(maxHours) * 3600000) return { error: "Trop tard pour saisir cette séance (" + num(maxHours) + " h maximum)." };
+    if (weekKey(new Date(t)) !== weekKey(new Date(n))) return { error: "Cette séance appartient à une semaine déjà terminée." };
+    return { date: new Date(t) };
+  }
+  /** Instant d'une séance : heure réelle si connue, sinon date de publication (séances d'avant la mise à jour). */
+  function sessionTime(s) {
+    var v = (s && (s.doneAt || s.created)) || "";
+    return new Date(String(v).replace(" ", "T"));
+  }
+
   // ---------- XP d'une séance ----------
   function band(rpe, xp) {
     var bands = xp.rpeBands, r = clamp(Math.round(num(rpe)) || 1, 1, 10);
@@ -46,6 +67,17 @@
     return bands[bands.length - 1];
   }
   function streakMultiplier(streak, xp) { return 1 + Math.min(num(streak) * xp.streakStep, xp.streakCap); }
+  /** Minutes qui comptent pour l'effort : pleines jusqu'à effortHalfAfter, puis à moitié (plafond maxDuration).
+   *  Sans effortHalfAfter (anciens réglages) : toutes les minutes comptent pleinement. */
+  function effortMinutes(duration, xp) {
+    var d = clamp(num(duration), 0, xp.maxDuration), h = num(xp.effortHalfAfter);
+    return h && d > h ? h + (d - h) / 2 : d;
+  }
+  /** Bonus d'objectif de la semaine : proportionnel à l'objectif choisi (viser plus haut rapporte plus).
+   *  Sans weeklyGoalPerSession (anciens réglages) : montant fixe weeklyGoalBonus. */
+  function weeklyGoalBonus(goal, xp) {
+    return num(xp.weeklyGoalPerSession) ? Math.round(num(goal) * xp.weeklyGoalPerSession) : xp.weeklyGoalBonus || 0;
+  }
 
   /** in : { duration, rpe, sets, pr, streak, counted, comeback, surprise } ; renvoie le détail et le total.
    *  total = (base + effort + volume + record) × série, + bonus de retour + bonus surprise. */
@@ -54,7 +86,7 @@
     var b = band(input.rpe, xp);
     var out = {
       base: xp.base,
-      effort: Math.round(clamp(num(input.duration), 0, xp.maxDuration) * b.coef),
+      effort: Math.round(effortMinutes(input.duration, xp) * b.coef),
       volume: Math.min(num(input.sets) * xp.perSet, xp.setsCap),
       record: input.pr ? xp.prBonus : 0,
       multiplier: streakMultiplier(input.streak, xp)
@@ -89,11 +121,11 @@
 
   // ---------- Exercices, séries, records ----------
   var TRACKINGS = ["weight", "reps", "time", "skill"];
-  /** Nettoie les exercices envoyés par le client (bornes, types, tailles). */
-  function sanitizeExercises(list) {
+  /** Nettoie les exercices envoyés par le client (bornes, types, tailles). template = séance type. */
+  function sanitizeExercises(list, template) {
     if (!Array.isArray(list)) return [];
     return list.slice(0, 30).filter(function (e) { return e && typeof e.exercise === "string"; }).map(function (e) {
-      return {
+      var out = {
         exercise: e.exercise.slice(0, 30),
         name: String(e.name || "").slice(0, 80),
         tracking: TRACKINGS.indexOf(e.tracking) >= 0 ? e.tracking : "reps",
@@ -101,8 +133,11 @@
           s = s || {};
           return { reps: Math.round(clamp(num(s.reps), 0, 999)), kg: Math.round(clamp(num(s.kg), 0, 999) * 10) / 10,
                    sec: Math.round(clamp(num(s.sec), 0, 3600)), step: Math.round(clamp(num(s.step), 0, 20)) };
-        }).filter(function (s) { return s.reps || s.kg || s.sec || s.step; })
+        }).filter(function (s) { return template || s.reps || s.kg || s.sec || s.step; })
       };
+      // Séance type : on garde aussi les séries vides (à remplir) et les paliers de l'exercice
+      if (template) out.steps = (Array.isArray(e.steps) ? e.steps : []).slice(0, 20).map(function (x) { return String(x).slice(0, 80); });
+      return out;
     });
   }
   function countSets(exercises) {
@@ -221,8 +256,9 @@
     goalInDanger: goalInDanger, BADGE_TYPES: BADGE_TYPES, badgeEarned: badgeEarned, newBadges: newBadges,
     dayDiff: dayDiff, shiftDay: shiftDay, challengeRequired: challengeRequired, challengeDone: challengeDone,
     challengeOpen: challengeOpen, pickForfeits: pickForfeits,
+    resolveDoneAt: resolveDoneAt, sessionTime: sessionTime,
     parisOffsetMin: parisOffsetMin, dayKey: dayKey, weekKey: weekKey, shiftWeek: shiftWeek, weekStart: weekStart,
-    band: band, streakMultiplier: streakMultiplier, sessionXp: sessionXp, isCounted: isCounted, streakBefore: streakBefore,
+    band: band, streakMultiplier: streakMultiplier, effortMinutes: effortMinutes, weeklyGoalBonus: weeklyGoalBonus, sessionXp: sessionXp, isCounted: isCounted, streakBefore: streakBefore,
     levelCost: levelCost, levelInfo: levelInfo, titleFor: titleFor,
     TRACKINGS: TRACKINGS, sanitizeExercises: sanitizeExercises, countSets: countSets, setScore: setScore, bestSet: bestSet,
     findRecords: findRecords, contestThreshold: contestThreshold

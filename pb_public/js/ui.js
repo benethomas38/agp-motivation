@@ -35,6 +35,11 @@ export const fmt = {
   plural: (n, one, many) => `${n} ${n > 1 ? many : one}`
 };
 
+/** Heure réelle d'une séance (doneAt), sinon date de publication (séances d'avant la mise à jour). */
+export const doneAt = (s) => s.doneAt || s.created;
+/** Vrai si la séance a été publiée nettement après avoir été faite. */
+export const late = (s) => !!s.doneAt && (new Date(s.created.replace(" ", "T")) - new Date(s.doneAt.replace(" ", "T"))) > 30 * 60000;
+
 export const initial = (name) => (name || "?").trim().charAt(0).toUpperCase();
 export const avatar = (u, cls = "") => html`<span class="avatar ${cls}" style="--h:${hue(u?.id)}">${initial(u?.name)}</span>`;
 function hue(id = "") { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }

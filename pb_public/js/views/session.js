@@ -1,6 +1,6 @@
 // Détail d'une séance : exercices, calcul de l'XP, photo, contestation.
 import { pb } from "../pb.js";
-import { html, fmt, avatar, toast } from "../ui.js";
+import { html, fmt, avatar, toast, doneAt, late } from "../ui.js";
 import { state, me, user, type, load } from "../store.js";
 import { refresh } from "../app.js";
 
@@ -31,7 +31,8 @@ export default {
         <a class="back" href="#/">Retour</a>
         <header class="session-hero">${avatar(u, "lg")}
           <div><h1>${t?.icon || ""} ${t?.name || "Séance"}</h1>
-          <p class="muted"><a href="#/u/${u.id}">${u.name}</a>, ${fmt.day(s.created)} à ${fmt.time(s.created)}</p></div></header>
+          <p class="muted"><a href="#/u/${u.id}">${u.name}</a>, ${fmt.day(doneAt(s))} à ${fmt.time(doneAt(s))}</p>
+          ${late(s) ? html`<p class="muted small">Publiée ${fmt.when(s.created)}</p>` : ""}</div></header>
         ${s.void ? html`<p class="banner warn">Séance contestée par la majorité du groupe : son XP ne compte pas.</p>` : ""}
         <dl class="facts">
           <div><dt>Durée</dt><dd>${fmt.mins(s.duration)}</dd></div>

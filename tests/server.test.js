@@ -68,9 +68,9 @@ test("séance : XP calculée par le serveur, propriétaire forcé, total du memb
   const a = signup("Alex"), b = signup("Bo");
   const s = log(a, { user: b.id, duration: 60, rpe: 7, xp: 5000, exercises: [{ exercise: "e1", name: "Squat", tracking: "weight", sets: [{ reps: 5, kg: 80 }, { reps: 5, kg: 80 }] }] });
   assert.equal(s.get("user"), a.id);
-  assert.equal(s.get("xp"), 20 + 90 + 4);
+  assert.equal(s.get("xp"), 20 + 72 + 4);
   assert.equal(s.get("week"), "2026-11-30");
-  assert.equal(xpOf(a), 114);
+  assert.equal(xpOf(a), 96);
   assert.equal(xpOf(b), 0);
 });
 
@@ -89,14 +89,14 @@ test("2 séances comptées par jour, la 3e ne rapporte rien ; le lendemain ça r
   assert.equal(log(a).get("counted"), true);
 });
 
-test("objectif de la semaine : +100 une seule fois, remise à zéro le lundi, puis bonus de série", () => {
+test("objectif de la semaine : 35 × objectif une seule fois, remise à zéro le lundi, puis bonus de série", () => {
   const a = signup("Alex"); // objectif 3
   log(a); at("2026-12-01T09:00:00Z"); log(a);
   assert.equal(xpOf(a), 160);
   at("2026-12-02T09:00:00Z"); log(a);
-  assert.equal(xpOf(a), 240 + 100);
+  assert.equal(xpOf(a), 240 + 105);
   at("2026-12-03T09:00:00Z"); log(a);
-  assert.equal(xpOf(a), 420, "pas de second bonus la même semaine");
+  assert.equal(xpOf(a), 425, "pas de second bonus la même semaine");
   // Semaine suivante (lundi 7 déc., 0 h 30 heure de Paris) : compteur à zéro, série = 1 → +10 %
   at("2026-12-06T23:30:00Z");
   const s = log(a);
@@ -323,4 +323,48 @@ test("abonnement push : un seul par appareil, toujours au nom du membre connect�
   const s2 = new Record("push_subs", { endpoint: "https://x/1" });
   S.pushSubRequest(req(s2, a)); app.save(s2);
   assert.equal(app.db.push_subs.length, 1);
+});
+
+test("séance saisie après coup : jour, limite quotidienne et bonus de retour calculés sur l'heure réelle", () => {
+  const a = signup("Alex");
+  at("2026-11-30T09:00:00Z"); log(a, {});                                   // lundi
+  at("2026-12-06T22:30:00Z");                                               // dimanche 23 h 30 à Paris
+  const late = log(a, { doneAt: "2026-12-06T14:30:00Z" });                  // faite à 15 h 30
+  assert.equal(late.get("day"), "2026-12-06");
+  assert.equal(late.get("week"), "2026-11-30");
+  assert.equal(late.get("doneAt"), "2026-12-06 14:30:00.000Z");
+  assert.ok(late.get("xpDetail").comeback > 0, "6 jours après lundi : bonus de retour");
+  assert.throws(() => log(a, { doneAt: "2026-12-07T10:00:00Z" }), BadRequestError); // futur
+});
+
+test("séance saisie après coup qui s'intercale : pas de faux bonus de retour", () => {
+  const a = signup("Alex");
+  at("2026-12-01T09:00:00Z"); log(a, {});                                   // mardi
+  at("2026-12-05T18:00:00Z"); log(a, {});                                   // samedi
+  const mid = log(a, { doneAt: "2026-12-04T18:00:00Z" });                   // vendredi, saisi samedi
+  assert.equal(mid.get("xpDetail").comeback, 0);
+});
+
+test("duel : une séance faite avant le début du duel ne compte pas, même publiée après", () => {
+  const a = signup("Alex"), b = signup("Bo");
+  const d = new Record("duels", { challenger: a.id, opponent: b.id, target: 1, days: 7 });
+  S.duelRequest(event(app, d, { auth: a })); app.save(d);
+  at("2026-11-30T12:00:00Z");
+  d.set("status", "active"); d.set("startedAt", "2026-11-30 12:00:00.000Z"); d.set("endsAt", "2026-12-07 12:00:00.000Z"); app.save(d);
+  at("2026-11-30T13:00:00Z");
+  log(b, { doneAt: "2026-11-30T10:00:00Z" });
+  assert.equal(d.get("status"), "active");
+  log(b, {});
+  assert.equal(d.get("winner"), b.id);
+});
+
+test("badge Lève-tôt : une heure choisie après coup ne compte pas", () => {
+  withBadges();
+  const a = signup("Alex");
+  at("2026-12-01T12:00:00Z");
+  log(a, { doneAt: "2026-12-01T05:30:00Z" }); // « faite à 6 h 30 », publiée à 13 h
+  assert.ok(!app.db.user_badges.some((b) => b.get("key") === "early"));
+  at("2026-12-02T05:40:00Z");
+  log(a, {}); // vraie séance à 6 h 40
+  assert.ok(app.db.user_badges.some((b) => b.get("key") === "early"));
 });

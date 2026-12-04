@@ -15,6 +15,8 @@ function config(app) {
   list(app.findAllRecords("config")).forEach((r) => { cfg[r.getString("key")] = json(r, "value"); });
   return cfg;
 }
+/** Instant réel d'une séance (champ doneAt, sinon date de publication pour les anciennes séances). */
+const doneAt = (s) => R.sessionTime({ doneAt: s.getString("doneAt"), created: s.getString("created") });
 const userIds = (app) => list(app.findAllRecords("users")).map((u) => u.id);
 const others = (app, uid) => userIds(app).filter((id) => id !== uid);
 
@@ -74,7 +76,9 @@ function userStats(app, uid) {
   return {
     sessions: sessions.length,
     minutes: sessions.reduce((a, s) => a + s.getInt("duration"), 0),
-    hours: sessions.filter((s) => s.getBool("counted")).map((s) => Math.floor(R.parisClock(jsDate(s.getString("created"))).minutes / 60)),
+    // Lève-tôt / oiseau de nuit : seulement les séances publiées dans la demi-heure (pas d'heure choisie après coup)
+    hours: sessions.filter((s) => s.getBool("counted") && (!s.getString("doneAt") || jsDate(s.getString("created")) - jsDate(s.getString("doneAt")) <= 1800000))
+      .map((s) => Math.floor(R.parisClock(doneAt(s)).minutes / 60)),
     records: Object.keys(prs).length,
     streak: R.longestRun(goalWeeks),
     weeklyGoals: goalWeeks.length,
@@ -147,10 +151,13 @@ function ownCreate(field) {
 // ---------- Séances ----------
 const sessionCreateRequest = ownCreate("user");
 
-/** Avant l'enregistrement : semaine, limite quotidienne, records, série, retour, surprise et XP. */
+/** Avant l'enregistrement : heure réelle, semaine, limite quotidienne, records, série, retour, surprise et XP.
+ *  Tout se calcule sur l'heure où la séance a été faite (doneAt), pas sur l'heure de publication. */
 function sessionScore(e) {
   const app = e.app, r = e.record, cfg = config(app), uid = r.getString("user");
-  const now = new Date(), week = R.weekKey(now), day = R.dayKey(now);
+  const when = R.resolveDoneAt(r.getString("doneAt"), new Date(), cfg.xp.backdateHours || 48);
+  if (when.error) throw new BadRequestError(when.error);
+  const now = when.date, week = R.weekKey(now), day = R.dayKey(now);
   const exercises = R.sanitizeExercises(json(r, "exercises"));
   const duration = Math.min(r.getInt("duration"), cfg.xp.maxDuration);
 
@@ -160,10 +167,12 @@ function sessionScore(e) {
 
   const goalWeeks = find(app, "xp_events", "user = {:u} && kind = 'weekly_goal'", { u: uid }).map((ev) => ev.getString("week"));
   const counted = R.isCounted(app.countRecords("sessions", $dbx.hashExp({ user: uid, day: day, counted: true })), cfg.xp);
-  const last = find(app, "sessions", "user = {:u} && counted = true", { u: uid }, "-created", 1)[0];
+  // Dernière séance comptée faite AVANT celle-ci (une séance saisie après coup peut s'intercaler)
+  const last = find(app, "sessions", "user = {:u} && counted = true", { u: uid }).map(doneAt)
+    .filter((t) => t < now).sort((a, b) => b - a)[0];
   const prevWeek = R.shiftWeek(week, -1), user = app.findRecordById("users", uid);
   const comeback = counted && R.isComeback({
-    now: now, lastCounted: last ? jsDate(last.getString("created")) : null,
+    now: now, lastCounted: last || null,
     prevWeekMissed: jsDate(user.getString("created")) < R.weekStart(prevWeek) && goalWeeks.indexOf(prevWeek) < 0,
     firstThisWeek: app.countRecords("sessions", $dbx.hashExp({ user: uid, week: week, counted: true })) === 0
   }, cfg.xp);
@@ -174,6 +183,7 @@ function sessionScore(e) {
   }, cfg.xp);
   detail.streak = R.streakBefore(goalWeeks, week);
 
+  r.set("doneAt", dbDate(now));
   r.set("exercises", exercises);
   r.set("duration", duration);
   r.set("week", week);
@@ -201,18 +211,19 @@ function sessionCreated(e) {
     try { app.save(rec); } catch (err) { console.log("record ignoré", f.exercise, err); }
   });
 
-  let goalReached = false;
+  let goalReached = false, goalBonus = 0;
   if (r.getBool("counted")) {
     const goal = app.findRecordById("users", uid).getInt("weeklyGoal") || cfg.goal.default;
     const done = app.countRecords("sessions", $dbx.hashExp({ user: uid, week: week, counted: true, void: false }));
     const already = app.countRecords("xp_events", $dbx.hashExp({ user: uid, week: week, kind: "weekly_goal" })) > 0;
     if (done >= goal && !already) {
-      addEvent(app, { user: uid, amount: cfg.xp.weeklyGoalBonus, kind: "weekly_goal", week: week });
+      goalBonus = R.weeklyGoalBonus(goal, cfg.xp);
+      addEvent(app, { user: uid, amount: goalBonus, kind: "weekly_goal", week: week });
       goalReached = true;
     }
   }
   feed(app, uid, "session", {}, { session: r.id });
-  if (goalReached) feed(app, uid, "weekly_goal", { week: week });
+  if (goalReached) feed(app, uid, "weekly_goal", { week: week, bonus: goalBonus });
   recomputeXp(app, uid);
   if (r.getBool("counted")) settleDuels(app, uid);
   checkBadges(app, uid);
@@ -225,7 +236,7 @@ function sessionCreated(e) {
   return e.next();
 }
 
-const SESSION_LOCKED = ["user", "type", "duration", "rpe", "exercises", "week", "day", "counted", "xp", "xpDetail", "records", "contestedBy", "void"];
+const SESSION_LOCKED = ["user", "doneAt", "type", "duration", "rpe", "exercises", "week", "day", "counted", "xp", "xpDetail", "records", "contestedBy", "void"];
 /** Un membre ne peut modifier que la note et la photo de sa séance. */
 function sessionUpdateRequest(e) {
   if (!e.hasSuperuserAuth()) {
@@ -408,7 +419,10 @@ function duelAnswer(e) {
   return e.json(200, { status: d.getString("status") });
 }
 
-const duelCount = (app, uid, d) => find(app, "sessions", "user = {:u} && counted = true && void = false && created >= {:t}", { u: uid, t: d.getString("startedAt") }).length;
+const duelCount = (app, uid, d) => {
+  const start = jsDate(d.getString("startedAt"));
+  return find(app, "sessions", "user = {:u} && counted = true && void = false", { u: uid }).filter((s) => doneAt(s) >= start).length;
+};
 
 /** Après une séance : le premier à atteindre l'objectif du duel gagne (le perdant ne perd rien). */
 function settleDuels(app, uid) {
@@ -489,6 +503,16 @@ function purgePhotos(app) {
   find(app, "sessions", "photo != '' && created < {:c}", { c: cutoff }).forEach((s) => { s.set("photo", ""); app.save(s); });
 }
 
+/** Séances types : le propriétaire est toujours le membre connecté et ne change jamais. */
+function templateRequest(e) {
+  const r = e.record;
+  if (!e.hasSuperuserAuth()) r.set("user", r.isNew() ? e.auth.id : r.original().get("user"));
+  r.set("exercises", R.sanitizeExercises(json(r, "exercises"), true));
+  r.set("duration", Math.min(600, Math.max(1, r.getInt("duration") || 60)));
+  r.set("rpe", Math.min(10, Math.max(1, r.getInt("rpe") || 6)));
+  return e.next();
+}
+
 /** Un même appareil ne garde qu'un abonnement (on remplace l'ancien). */
 function pushSubRequest(e) {
   if (!e.hasSuperuserAuth()) e.record.set("user", e.auth.id);
@@ -503,5 +527,5 @@ module.exports = {
   messageCreated, commentCreated, goalRequest, goalSaved,
   challengeRequest, challengeCreated, memberRequest, entryRequest, entryCreated,
   duelRequest, duelCreated, duelAnswer, settleDuels, expireDuels,
-  tick, recap, purgePhotos, pushSubRequest, checkBadges, push
+  tick, recap, purgePhotos, pushSubRequest, templateRequest, checkBadges, push
 };

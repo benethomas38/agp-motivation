@@ -33,26 +33,37 @@ test("remise à zéro hebdomadaire : semaines successives, passage d'année", ()
 });
 
 test("coefficient d'intensité selon le RPE", () => {
-  assert.deepEqual([1, 3, 4, 6, 7, 8, 9, 10].map((r) => R.band(r, xp).coef), [0.5, 0.5, 1, 1, 1.5, 1.5, 2, 2]);
-  assert.equal(R.band(0, xp).coef, 0.5); // borné à 1
-  assert.equal(R.band(42, xp).coef, 2); // borné à 10
+  assert.deepEqual([1, 3, 4, 6, 7, 8, 9, 10].map((r) => R.band(r, xp).coef), [0.8, 0.8, 1, 1, 1.2, 1.2, 1.4, 1.4]);
+  assert.equal(R.band(0, xp).coef, 0.8); // borné à 1
+  assert.equal(R.band(42, xp).coef, 1.4); // borné à 10
 });
 
 test("XP séance = 20 + durée × coef + volume + record", () => {
-  assert.equal(R.sessionXp({ duration: 60, rpe: 7, sets: 0 }, xp).total, 20 + 90);
+  assert.equal(R.sessionXp({ duration: 60, rpe: 7, sets: 0 }, xp).total, 20 + 72);
   assert.equal(R.sessionXp({ duration: 45, rpe: 5, sets: 12 }, xp).total, 20 + 45 + 24);
-  assert.equal(R.sessionXp({ duration: 30, rpe: 2, sets: 3, pr: true }, xp).total, 20 + 15 + 6 + 30);
+  assert.equal(R.sessionXp({ duration: 30, rpe: 2, sets: 3, pr: true }, xp).total, 20 + 24 + 6 + 30);
 });
 
-test("bonus de volume plafonné à 40, durée plafonnée à 180 min", () => {
+test("effort : minutes pleines jusqu'à 60, puis à moitié, plafond 180 ; volume plafonné à 40", () => {
   assert.equal(R.sessionXp({ duration: 0, rpe: 5, sets: 50 }, xp).volume, 40);
-  assert.equal(R.sessionXp({ duration: 400, rpe: 10, sets: 0 }, xp).effort, 360);
+  assert.equal(R.effortMinutes(45, xp), 45);
+  assert.equal(R.effortMinutes(90, xp), 75);
+  assert.equal(R.effortMinutes(400, xp), 120);
+  assert.equal(R.sessionXp({ duration: 400, rpe: 10, sets: 0 }, xp).effort, 168);
+  // anciens réglages sans effortHalfAfter : comportement d'origine
+  assert.equal(R.effortMinutes(90, Object.assign({}, xp, { effortHalfAfter: undefined })), 90);
 });
 
-test("série de semaines : +10 % par semaine, plafonné à +50 %", () => {
+test("bonus d'objectif de la semaine proportionnel à l'objectif", () => {
+  assert.equal(R.weeklyGoalBonus(2, xp), 70);
+  assert.equal(R.weeklyGoalBonus(4, xp), 140);
+  assert.equal(R.weeklyGoalBonus(4, Object.assign({}, xp, { weeklyGoalPerSession: 0 })), 100);
+});
+
+test("série de semaines : +10 % par semaine, plafonné à +30 %", () => {
   assert.equal(R.streakMultiplier(0, xp), 1);
-  assert.equal(R.streakMultiplier(3, xp), 1.3);
-  assert.equal(R.streakMultiplier(9, xp), 1.5);
+  assert.equal(R.streakMultiplier(2, xp), 1.2);
+  assert.equal(R.streakMultiplier(9, xp), 1.3);
   assert.equal(R.sessionXp({ duration: 60, rpe: 5, sets: 0, streak: 2 }, xp).total, Math.round(80 * 1.2));
 });
 
@@ -210,4 +221,18 @@ test("gages : seulement pour qui a raté, jamais deux semaines de suite", () => 
   ], ["café", "croissants"], () => 0.7);
   assert.deepEqual(out, [{ user: "a", text: "croissants" }]);
   assert.deepEqual(R.pickForfeits([{ id: "a", missed: true }], [], Math.random), []);
+});
+
+test("heure réelle : maintenant par défaut, passé accepté, futur, trop vieux et semaine précédente refusés", () => {
+  const now = new Date("2026-12-04T22:00:00Z"); // vendredi 23 h à Paris
+  assert.equal(R.resolveDoneAt("", now, 48).date.getTime(), now.getTime());
+  assert.equal(R.resolveDoneAt("2026-12-04T14:30:00Z", now, 48).date.toISOString(), "2026-12-04T14:30:00.000Z");
+  assert.equal(R.resolveDoneAt("2026-12-04 14:30:00.000Z", now, 48).date.toISOString(), "2026-12-04T14:30:00.000Z");
+  assert.ok(R.resolveDoneAt("2026-12-04T22:03:00Z", now, 48).date <= now, "petite avance d'horloge tolérée et ramenée à maintenant");
+  assert.match(R.resolveDoneAt("2026-12-04T23:00:00Z", now, 48).error, /futur/);
+  assert.match(R.resolveDoneAt("2026-12-02T12:00:00Z", now, 48).error, /48 h/);
+  assert.match(R.resolveDoneAt("nimporte", now, 48).error, /invalide/);
+  // lundi 1 h à Paris, séance faite dimanche 22 h : semaine terminée
+  assert.match(R.resolveDoneAt("2026-12-06T21:00:00Z", new Date("2026-12-07T00:00:00Z"), 48).error, /semaine/);
+  assert.equal(R.sessionTime({ doneAt: "", created: "2026-12-01 10:00:00.000Z" }).toISOString(), "2026-12-01T10:00:00.000Z");
 });

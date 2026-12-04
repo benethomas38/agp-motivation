@@ -1,6 +1,6 @@
 // Profil : niveau et XP, objectif de la semaine, stats, records, historique.
 import { pb } from "../pb.js";
-import { html, fmt, avatar, toast, sheet, closeSheet } from "../ui.js";
+import { html, fmt, avatar, toast, sheet, closeSheet, doneAt } from "../ui.js";
 import { state, me, user, type, level, isAdmin, weekOf, streak, load, badgesOf } from "../store.js";
 import { go, refresh } from "../app.js";
 
@@ -22,7 +22,8 @@ export default {
     const uid = id || me().id, u = user(uid), mine = uid === me().id;
     if (!u) return html`<main class="page"><p class="empty">Membre introuvable.</p></main>`;
     const [sessions, records, goals, objectives] = await Promise.all([
-      pb.list("sessions", { filter: pb.f("user = {:u}", { u: uid }), sort: "-created" }),
+      pb.list("sessions", { filter: pb.f("user = {:u}", { u: uid }), sort: "-created" })
+        .then((l) => l.sort((a, b) => doneAt(b).localeCompare(doneAt(a)))),
       pb.list("records", { filter: pb.f("user = {:u}", { u: uid }), sort: "-updated", expand: "exercise" }),
       mine ? state.goalWeeks : pb.list("xp_events", { filter: pb.f("user = {:u} && kind = 'weekly_goal'", { u: uid }) }).then((l) => l.map((e) => e.week)),
       pb.list("goals", { filter: pb.f("user = {:u}", { u: uid }), sort: "done,-created" })
@@ -81,9 +82,14 @@ export default {
 
         <section>
           <h2>Badges <span class="muted small">${owned.length}/${(state.cfg.badges || []).length}</span></h2>
-          <div class="badges">${(state.cfg.badges || []).map((b) => html`
-            <div class="badge ${owned.includes(b.key) ? "on" : ""}" title="${b.description}"><span class="badge-icon">${b.icon}</span>
-              <b>${b.name}</b><small>${b.description}</small></div>`)}</div>
+          ${(() => {
+            const all = state.cfg.badges || [], badge = (b) => html`<div class="badge ${owned.includes(b.key) ? "on" : ""}" title="${b.description}">
+              <span class="badge-icon">${b.icon}</span><b>${b.name}</b><small>${b.description}</small></div>`;
+            const got = all.filter((b) => owned.includes(b.key)), rest = all.filter((b) => !owned.includes(b.key));
+            return html`${got.length ? html`<div class="badges">${got.map(badge)}</div>` : html`<p class="empty">Aucun badge pour l'instant.</p>`}
+              ${rest.length ? html`<details class="more-badges"><summary>${fmt.plural(rest.length, "badge", "badges")} à débloquer</summary>
+                <div class="badges">${rest.map(badge)}</div></details>` : ""}`;
+          })()}
         </section>
 
         <section>
@@ -97,7 +103,7 @@ export default {
           <h2>Historique</h2>
           ${sessions.length ? html`<ul class="history">${sessions.slice(0, 40).map((s) => html`
             <li><a href="#/s/${s.id}"><span>${type(s.type)?.icon || "•"} ${type(s.type)?.name || "Séance"}</span>
-              <span class="muted small">${fmt.short(s.created)}, ${fmt.mins(s.duration)}</span>
+              <span class="muted small">${fmt.short(doneAt(s))}, ${fmt.mins(s.duration)}</span>
               <b>${s.void ? "contestée" : s.counted ? `+${s.xp}` : "0"}</b></a></li>`)}</ul>`
             : html`<p class="empty">Aucune séance pour l'instant. ${mine ? html`<a href="#/log">Valider ma première séance</a>` : ""}</p>`}
         </section>

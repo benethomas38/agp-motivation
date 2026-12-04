@@ -1,6 +1,6 @@
 // Fil d'activité : séances, niveaux, badges, objectifs, défis, duels, récaps ; réactions et commentaires.
 import { pb } from "../pb.js";
-import { html, str, fmt, avatar, sheet, toast, $ } from "../ui.js";
+import { html, str, fmt, avatar, sheet, toast, $, doneAt, late } from "../ui.js";
 import { state, me, user, type } from "../store.js";
 
 const R = window.Rules;
@@ -14,7 +14,7 @@ export function sessionCard(s, inner) {
   const prs = (s.records || []).filter((r) => r.beaten), d = s.xpDetail || {};
   return html`
     <a class="session-link" href="#/s/${s.id}">
-      ${inner ? "" : html`<header>${avatar(u, "sm")}<div><strong>${u.name}</strong><span class="muted">${fmt.when(s.created)}</span></div></header>`}
+      ${inner ? "" : html`<header>${avatar(u, "sm")}<div><strong>${u.name}</strong><span class="muted">${fmt.when(doneAt(s))}</span></div></header>`}
       <p class="session-line"><span class="type-icon">${t?.icon || "•"}</span>${t?.name || "Séance"}, ${fmt.mins(s.duration)}, ${b.label.toLowerCase()}</p>
       ${s.exercises?.length ? html`<p class="muted small">${s.exercises.map((e) => e.name).join(", ")}</p>` : ""}
       ${prs.length ? html`<p class="pr-line">Record battu : ${prs.map((p) => p.name).join(", ")}</p>` : ""}
@@ -29,15 +29,15 @@ function body(it) {
   const d = it.data || {}, who = html`<a href="#/u/${it.user}">${nameOf(it.user)}</a>`;
   switch (it.kind) {
     case "session": return it.expand?.session ? sessionCard(it.expand.session, true) : html`<p class="muted">Séance supprimée.</p>`;
-    case "weekly_goal": return html`<p>${who} boucle son objectif de la semaine. <b class="accent">+${state.cfg.xp.weeklyGoalBonus} XP</b></p>`;
-    case "level": return html`<p class="big-line">Niveau ${d.level}</p><p>${who} devient <b class="accent">${d.title}</b>.</p>`;
-    case "badge": return html`<p class="big-line">${d.icon} ${d.name}</p><p>${who} débloque ce badge : ${String(d.description || "").toLowerCase()}.</p>`;
-    case "goal": return html`<p>${who} réussit son objectif perso : <b>${d.title}</b>.</p>`;
-    case "challenge_new": return html`<p>${who} lance un défi : <a href="#/defis/${it.ref}"><b>${d.title}</b></a>. Tu es dedans ?</p>`;
-    case "challenge_done": return html`<p>${who} réussit le défi <a href="#/defis/${it.ref}"><b>${d.title}</b></a>.</p>`;
-    case "duel_start": return html`<p>⚔️ ${who} et <a href="#/u/${d.opponent}">${nameOf(d.opponent)}</a> s'affrontent : le premier à ${d.target} séances.</p>`;
-    case "duel": return html`<p>⚔️ ${who} remporte son duel contre ${nameOf(d.loser)}.</p>`;
-    case "duel_draw": return html`<p>⚔️ Duel nul entre ${who} et ${nameOf(d.opponent)} : personne n'a atteint l'objectif à temps.</p>`;
+    case "weekly_goal": return html`${who} boucle son objectif de la semaine <b class="accent">+${d.bonus || state.cfg.xp.weeklyGoalBonus} XP</b>`;
+    case "level": return html`${who} passe niveau ${d.level} : <b class="accent">${d.title}</b>`;
+    case "badge": return html`${who} débloque ${d.icon} <b>${d.name}</b>`;
+    case "goal": return html`🎯 ${who} réussit son objectif perso : <b>${d.title}</b>`;
+    case "challenge_new": return html`${who} lance un défi : <a href="#/defis/${it.ref}"><b>${d.title}</b></a>. Tu es dedans ?`;
+    case "challenge_done": return html`🤝 ${who} réussit le défi <a href="#/defis/${it.ref}"><b>${d.title}</b></a>`;
+    case "duel_start": return html`⚔️ ${who} et <a href="#/u/${d.opponent}">${nameOf(d.opponent)}</a> s'affrontent : premier à ${d.target} séances`;
+    case "duel": return html`⚔️ ${who} remporte son duel contre ${nameOf(d.loser)}`;
+    case "duel_draw": return html`⚔️ Duel nul entre ${who} et ${nameOf(d.opponent)}`;
     case "recap": return html`
       <p class="big-line">Récap de la semaine du ${fmt.short(R.weekStart(d.week))}</p>
       <ul class="recap">${(d.rows || []).sort((a, b) => b.xp - a.xp).map((r) => html`
@@ -48,26 +48,45 @@ function body(it) {
   }
 }
 
+/** Réactions : seules celles déjà données s'affichent ; « + » ouvre le choix des émojis. */
 function reactBar(it) {
   const mine = reactions.filter((r) => r.feed === it.id);
   const n = comments.filter((c) => c.feed === it.id).length;
+  const btn = (e) => {
+    const list = mine.filter((r) => r.emoji === e), me_ = list.some((r) => r.user === me().id);
+    return html`<button class="react ${me_ ? "on" : ""}" data-act="react" data-id="${it.id}" data-e="${e}" aria-pressed="${me_}"
+      aria-label="Réagir ${e}">${e}${list.length ? html`<span>${list.length}</span>` : ""}</button>`;
+  };
+  const used = EMOJIS.filter((e) => mine.some((r) => r.emoji === e));
   return html`<div class="react-bar">
-    ${EMOJIS.map((e) => {
-      const list = mine.filter((r) => r.emoji === e), me_ = list.some((r) => r.user === me().id);
-      return html`<button class="react ${me_ ? "on" : ""}" data-act="react" data-id="${it.id}" data-e="${e}" aria-pressed="${me_}"
-        aria-label="Réagir ${e}">${e}${list.length ? html`<span>${list.length}</span>` : ""}</button>`;
-    })}
+    ${used.map(btn)}
+    <button class="react add" data-act="reactOpen" aria-label="Ajouter une réaction">${used.length ? "+" : "Réagir"}</button>
+    <span class="react-pick">${EMOJIS.filter((e) => !used.includes(e)).map(btn)}</span>
     <button class="react comments" data-act="comments" data-id="${it.id}">${n ? fmt.plural(n, "commentaire", "commentaires") : "Commenter"}</button>
   </div>`;
 }
 
-const item = (it) => html`
-  <article class="card feed-item kind-${it.kind}" id="f-${it.id}">
-    ${it.kind !== "recap" && it.kind !== "session" ? html`<header class="feed-head">${avatar(user(it.user), "sm")}<span class="muted small">${fmt.when(it.created)}</span></header>` : ""}
-    ${it.kind === "session" ? html`<header class="feed-head">${avatar(user(it.user), "sm")}<div><strong>${nameOf(it.user)}</strong><span class="muted small">${fmt.when(it.created)}</span></div>${it.expand?.session ? xpChip(it.expand.session) : ""}</header>` : ""}
-    ${body(it)}
-    ${reactBar(it)}
-  </article>`;
+function sessionWhen(it) {
+  const s = it.expand?.session;
+  if (!s) return fmt.when(it.created);
+  return late(s) ? `faite ${fmt.when(s.doneAt)}, publiée à ${fmt.time(s.created)}` : fmt.when(doneAt(s));
+}
+const item = (it) => {
+  if (it.kind === "session") return html`
+    <article class="feed-item kind-session" id="f-${it.id}">
+      <header class="feed-head">${avatar(user(it.user), "sm")}<div><strong>${nameOf(it.user)}</strong><span class="muted small">${sessionWhen(it)}</span></div>${it.expand?.session ? xpChip(it.expand.session) : ""}</header>
+      ${body(it)}${reactBar(it)}
+    </article>`;
+  if (it.kind === "recap") return html`<article class="feed-item kind-recap" id="f-${it.id}">${body(it)}${reactBar(it)}</article>`;
+  // Événements secondaires : une ligne ; les réactions n'apparaissent que si quelqu'un a réagi
+  const busy = reactions.some((r) => r.feed === it.id) || comments.some((c) => c.feed === it.id);
+  return html`
+    <article class="feed-item compact kind-${it.kind}" id="f-${it.id}">
+      <p class="line">${avatar(user(it.user), "xs")}<span>${body(it)} <span class="muted small">${fmt.when(it.created)}</span></span>
+        ${busy ? "" : html`<button class="react add quiet" data-act="reactOpenLine" data-id="${it.id}" aria-label="Réagir">+</button>`}</p>
+      ${busy ? reactBar(it) : html`<div class="react-bar" hidden>${reactBar(it)}</div>`}
+    </article>`;
+};
 
 /** Charge les pages du fil et leurs réactions/commentaires. */
 export async function loadFeed() {
@@ -92,6 +111,12 @@ const commentsHtml = (id) => html`
 const redrawItem = (id) => { const el = $(`#f-${id}`); const it = items.find((i) => i.id === id); if (el && it) el.outerHTML = str(item(it)); };
 
 export const feedActions = {
+  reactOpen(el) { el.closest(".react-bar").classList.add("open"); },
+  reactOpenLine(el) {
+    const box = el.closest("article").querySelector(".react-bar[hidden]");
+    if (!box) return;
+    box.hidden = false; box.querySelector(".react-bar").classList.add("open"); el.remove();
+  },
   async more() { pages++; await loadFeed(); $("#feed").innerHTML = str(feedHtml()); },
   async react(el) {
     const id = el.dataset.id, e = el.dataset.e, mine = reactions.find((r) => r.feed === id && r.emoji === e && r.user === me().id);

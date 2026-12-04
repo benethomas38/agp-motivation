@@ -4,19 +4,22 @@ module.exports = {
   xp: {
     base: 20,
     rpeBands: [
-      { max: 3, label: "Facile", coef: 0.5 },
+      { max: 3, label: "Facile", coef: 0.8 },
       { max: 6, label: "Modérée", coef: 1 },
-      { max: 8, label: "Difficile", coef: 1.5 },
-      { max: 10, label: "Extrême", coef: 2 }
+      { max: 8, label: "Difficile", coef: 1.2 },
+      { max: 10, label: "Extrême", coef: 1.4 }
     ],
     perSet: 2,
     setsCap: 40,
     prBonus: 30,
     weeklyGoalBonus: 100,
+    weeklyGoalPerSession: 35,
     streakStep: 0.1,
-    streakCap: 0.5,
+    streakCap: 0.3,
     dailyLimit: 2,
     maxDuration: 180,
+    effortHalfAfter: 60,
+    backdateHours: 48,
     comebackBonus: 25,
     comebackDays: 6,
     surpriseChance: 0.12,

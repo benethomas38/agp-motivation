@@ -1,14 +1,36 @@
-// Valider une séance : type, durée, ressenti, exercices et séries, note, photo. Brouillon gardé localement.
+// Valider une séance : séance type, quand, type, durée, ressenti, exercices et séries, note, photo.
+// Brouillon gardé localement.
 import { pb } from "../pb.js";
 import { html, $, toast, busy, sheet, closeSheet, str } from "../ui.js";
 import { state, me, exercises, load, badgesOf, badgeDef } from "../store.js";
-import { go } from "../app.js";
+import { go, refresh } from "../app.js";
 import { celebrate } from "./celebrate.js";
 
 const R = window.Rules;
 const KEY = "spot.draft";
-const blank = () => ({ type: state.types[0]?.id || "", duration: 60, rpe: 6, exercises: [], note: "" });
-let draft = null, photo = null, filters = { q: "", muscle: "", equipment: "" };
+const blank = () => ({ type: state.types[0]?.id || "", duration: 60, rpe: 6, exercises: [], note: "", when: "now", time: "", tpl: "" });
+let draft = null, photo = null, filters = { q: "", muscle: "", equipment: "" }, templates = [];
+const pad = (n) => String(n).padStart(2, "0");
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+// ---------- Quand : maintenant, plus tôt aujourd'hui, hier ----------
+const canYesterday = () => R.parisClock(new Date()).dow > 0; // pas le lundi : hier = semaine terminée
+/** Instant choisi (heure du téléphone), ou null pour « maintenant ». */
+function chosenDate() {
+  if (draft.when === "now" || !/^\d{1,2}:\d{2}$/.test(draft.time || "")) return null;
+  const [h, m] = draft.time.split(":").map(Number), d = new Date();
+  if (draft.when === "yesterday") d.setDate(d.getDate() - 1);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+function whenBlock() {
+  if (draft.when === "yesterday" && !canYesterday()) draft.when = "today";
+  const opt = (v, label) => html`<button type="button" role="tab" aria-selected="${draft.when === v}" data-act="when" data-v="${v}">${label}</button>`;
+  return html`
+    <div class="seg" role="tablist">${opt("now", "Maintenant")}${opt("today", "Plus tôt")}${canYesterday() ? opt("yesterday", "Hier") : ""}</div>
+    ${draft.when !== "now" ? html`<label class="when-time"><input type="time" name="time" value="${draft.time}" required aria-label="Heure de la séance">
+      <span class="muted small">${draft.when === "yesterday" ? "hier" : "aujourd'hui"}, heure où tu l'as faite</span></label>` : ""}`;
+}
 const persist = () => localStorage.setItem(KEY, JSON.stringify(draft));
 const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const cat = (list, key) => (state.cfg.library[list].find((x) => x.key === key) || { label: key }).label;
@@ -36,23 +58,30 @@ const exerciseList = () => html`${draft.exercises.map((e, i) => html`
   </div>`)}`;
 
 function preview() {
-  const mine = state.sessions.filter((s) => s.user === me().id && s.day === R.dayKey(new Date()) && s.counted).length;
+  const day = R.dayKey(chosenDate() || new Date());
+  const mine = state.sessions.filter((s) => s.user === me().id && s.day === day && s.counted).length;
   const counted = R.isCounted(mine, state.cfg.xp);
   const sets = R.countSets(R.sanitizeExercises(draft.exercises));
   const x = R.sessionXp({ duration: draft.duration, rpe: draft.rpe, sets, streak: R.streakBefore(state.goalWeeks, state.week), counted }, state.cfg.xp);
-  if (!counted) return html`<p>Tu as déjà ${state.cfg.xp.dailyLimit} séances comptées aujourd'hui : celle-ci sera enregistrée sans XP.</p>`;
-  return html`<p class="xp-total">+${x.total} XP</p>
-    <p class="muted small">${x.base} de base, ${x.effort} d'effort, ${x.volume} de volume${x.multiplier > 1 ? `, série ×${String(x.multiplier).replace(".", ",")}` : ""}.
-    +${state.cfg.xp.prBonus} si tu bats un record.</p>`;
+  if (!counted) return html`<p class="muted small">Déjà ${state.cfg.xp.dailyLimit} séances comptées ce jour-là : celle-ci sera enregistrée sans XP.</p>`;
+  return html`<p><span class="xp-total">+${x.total} XP</span>
+    <span class="muted small"> · ${x.base} de base, ${x.effort} d'effort, ${x.volume} de volume${x.multiplier > 1 ? `, série ×${String(x.multiplier).replace(".", ",")}` : ""}</span></p>`;
 }
 
-function render() {
+const currentTpl = () => templates.find((t) => t.id === draft.tpl);
+
+async function render() {
   if (!draft) draft = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "null"));
-  const b = R.band(draft.rpe, state.cfg.xp);
+  try { templates = await pb.list("session_templates", { sort: "order,name" }); } catch { /* hors ligne : on garde la liste connue */ }
+  const b = R.band(draft.rpe, state.cfg.xp), tpl = currentTpl();
   return html`
     <main class="page log">
       <header class="page-head"><h1>Nouvelle séance</h1></header>
+      ${templates.length ? html`<div class="templates" aria-label="Mes séances types">
+        ${templates.map((t) => html`<button type="button" class="chip-btn" aria-pressed="${draft.tpl === t.id}" data-act="useTpl" data-id="${t.id}">${t.name}</button>`)}
+        <button type="button" class="chip-btn manage" data-act="manageTpl">Gérer</button></div>` : ""}
       <form data-act="save" class="stack" id="log-form">
+        <fieldset class="when"><legend>Quand</legend><div id="when">${whenBlock()}</div></fieldset>
         <fieldset><legend>Type</legend><div class="chips">
           ${state.types.map((t) => html`<label class="chip"><input type="radio" name="type" value="${t.id}" ${draft.type === t.id ? "checked" : ""}>
             <span>${t.icon} ${t.name}</span></label>`)}</div></fieldset>
@@ -64,13 +93,16 @@ function render() {
           <div class="rpe">${Array.from({ length: 10 }, (_, i) => html`<label><input type="radio" name="rpe" value="${i + 1}" ${draft.rpe === i + 1 ? "checked" : ""}><span>${i + 1}</span></label>`)}</div></fieldset>
         <fieldset><legend>Exercices</legend>
           <div id="ex-list">${exerciseList()}</div>
-          <button type="button" class="btn ghost" data-act="pick">Ajouter un exercice</button></fieldset>
+          <div class="row"><button type="button" class="btn ghost small" data-act="pick">Ajouter un exercice</button>
+            <button type="button" class="link" data-act="saveTpl">${tpl ? `Mettre à jour « ${tpl.name} »` : "Enregistrer comme séance type"}</button></div></fieldset>
         <fieldset><legend>Note</legend><textarea name="note" rows="2" maxlength="500" placeholder="Facultatif">${draft.note}</textarea></fieldset>
         <fieldset><legend>Photo</legend>
           <label class="photo-in"><input type="file" accept="image/*" name="photo">
             <span id="photo-label">${photo ? "Photo prête, touche pour changer" : "Ajouter une photo (facultatif)"}</span></label></fieldset>
-        <div class="xp-preview" id="xp-preview" aria-live="polite">${preview()}</div>
-        <button class="btn primary big" type="submit">Valider ma séance</button>
+        <div class="submit-bar">
+          <div class="xp-preview" id="xp-preview" aria-live="polite">${preview()}</div>
+          <button class="btn primary big" type="submit">Valider ma séance</button>
+        </div>
       </form>
     </main>`;
 }
@@ -86,6 +118,7 @@ function sync() {
   draft.duration = Math.max(0, parseInt(fd.get("duration"), 10) || 0);
   draft.rpe = parseInt(fd.get("rpe"), 10) || draft.rpe;
   draft.note = fd.get("note") || "";
+  if (fd.has("time")) draft.time = fd.get("time") || "";
   for (const [k, v] of fd) {
     const m = k.match(/^ex\.(\d+)\.sets\.(\d+)\.(\w+)$/);
     if (m) draft.exercises[m[1]].sets[m[2]][m[3]] = Number(v) || 0;
@@ -165,6 +198,60 @@ export default {
   on: {
     dur(el) { const i = $("#log-form").duration; i.value = Math.min(state.cfg.xp.maxDuration, Math.max(5, (+i.value || 0) + +el.dataset.d)); sync(); },
     pick: openPicker,
+    when(el) {
+      sync();
+      draft.when = el.dataset.v;
+      if (draft.when !== "now" && !draft.time) { const d = new Date(Date.now() - 3600000); draft.time = `${pad(d.getHours())}:00`; }
+      persist();
+      $("#when").innerHTML = str(whenBlock());
+      $("#xp-preview").innerHTML = str(preview());
+      if (draft.when !== "now") $("#when input")?.focus();
+    },
+    useTpl(el) {
+      const t = templates.find((x) => x.id === el.dataset.id);
+      if (!t) return;
+      const types = state.types.map((x) => x.id);
+      Object.assign(draft, { tpl: t.id, type: types.includes(t.type) ? t.type : draft.type, duration: t.duration || draft.duration,
+        rpe: t.rpe || draft.rpe, exercises: clone(t.exercises || []) });
+      persist(); refresh();
+      toast(`Séance type « ${t.name} » chargée.`);
+    },
+    saveTpl() {
+      sync();
+      const t = currentTpl();
+      sheet(html`<h2>${t ? "Mettre à jour la séance type" : "Nouvelle séance type"}</h2>
+        <p class="muted small">Type, durée, ressenti et exercices (avec leurs séries) seront pré-remplis la prochaine fois.</p>
+        <form class="stack" data-act="storeTpl">
+          <label class="field"><span>Nom</span><input name="name" maxlength="60" required value="${t ? t.name : ""}" placeholder="Ex. Push, Jambes, Parc du lundi"></label>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </form>`).querySelector("input").focus();
+    },
+    async storeTpl(form) {
+      const name = new FormData(form).get("name").trim();
+      if (!name) return;
+      const same = templates.find((x) => x.name.toLowerCase() === name.toLowerCase()) || (currentTpl()?.name === name ? currentTpl() : null);
+      const body = { user: me().id, name, type: draft.type, duration: draft.duration, rpe: draft.rpe, exercises: draft.exercises, order: same ? same.order : templates.length };
+      try {
+        const t = await (same ? pb.update("session_templates", same.id, body) : pb.create("session_templates", body));
+        draft.tpl = t.id; persist(); closeSheet(); refresh();
+        toast(same ? "Séance type mise à jour." : "Séance type enregistrée.");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    manageTpl() {
+      sheet(html`<h2>Mes séances types</h2>
+        <ul class="tpl-list">${templates.map((t) => html`<li><span><b>${t.name}</b><br><span class="muted small">${(t.exercises || []).map((e) => e.name).join(", ") || "Sans exercice"}</span></span>
+          <button type="button" class="btn ghost small danger" data-act="delTpl" data-id="${t.id}">Supprimer</button></li>`)}</ul>
+        <p class="muted small">Pour modifier une séance type : charge-la, ajuste, puis « Mettre à jour ».</p>`);
+    },
+    async delTpl(el) {
+      const t = templates.find((x) => x.id === el.dataset.id);
+      if (!t || !confirm(`Supprimer la séance type « ${t.name} » ?`)) return;
+      try {
+        await pb.remove("session_templates", t.id);
+        if (draft.tpl === t.id) { draft.tpl = ""; persist(); }
+        closeSheet(); refresh();
+      } catch (e) { toast(e.message, "error"); }
+    },
     choose: (el) => addExercise(state.exercises.find((e) => e.id === el.dataset.id)),
     filter(el) {
       filters[el.dataset.k] = el.dataset.v;
@@ -186,6 +273,9 @@ export default {
       sync();
       if (!draft.type) return toast("Choisis un type de séance.", "error");
       if (!draft.duration) return toast("Indique la durée de la séance.", "error");
+      const when = chosenDate();
+      if (draft.when !== "now" && !when) return toast("Indique l'heure de la séance.", "error");
+      if (when && when > new Date()) return toast("Cette heure n'est pas encore passée.", "error");
       const btn = form.querySelector("[type=submit]");
       busy(btn, true);
       const before = me().xp || 0, owned = badgesOf(me().id);
@@ -194,6 +284,7 @@ export default {
         const ex = draft.exercises.map(({ steps, ...e }) => e);
         Object.entries({ user: me().id, type: draft.type, duration: draft.duration, rpe: draft.rpe, note: draft.note, exercises: JSON.stringify(ex) })
           .forEach(([k, v]) => fd.append(k, v));
+        if (when) fd.append("doneAt", when.toISOString());
         if (photo) fd.append("photo", photo, "seance.jpg");
         const s = await pb.create("sessions", fd);
         draft = null; photo = null;

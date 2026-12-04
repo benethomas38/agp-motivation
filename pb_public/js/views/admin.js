@@ -8,7 +8,8 @@ import { refresh } from "../app.js";
 let tab = "config", configs = [], q = "";
 const LABELS = {
   xp: "XP des séances", base: "XP de base", rpeBands: "Paliers de ressenti (RPE)", max: "Jusqu'à", label: "Nom", coef: "Coefficient",
-  perSet: "XP par série notée", setsCap: "Plafond du bonus de volume", prBonus: "Bonus record battu", weeklyGoalBonus: "Bonus objectif de la semaine",
+  perSet: "XP par série notée", setsCap: "Plafond du bonus de volume", prBonus: "Bonus record battu", weeklyGoalBonus: "Bonus objectif de la semaine (fixe, si le bonus par séance visée est à 0)", weeklyGoalPerSession: "Bonus objectif de la semaine par séance visée (objectif 4 × 35 = 140)",
+  effortHalfAfter: "Effort : minutes comptées à moitié au-delà de (min, 0 = jamais)",
   streakStep: "Bonus de série par semaine (0,1 = 10 %)", streakCap: "Plafond du bonus de série (0,5 = 50 %)", dailyLimit: "Séances comptées par jour",
   maxDuration: "Durée max d'une séance (min)", levels: "Niveaux", exponent: "Exposant", titles: "Titres", from: "Dès le niveau", title: "Titre",
   goal: "Objectif de la semaine", min: "Minimum", default: "Par défaut", contest: "Contestation",
@@ -16,16 +17,21 @@ const LABELS = {
   access: "Inscription", inviteCode: "Code d'invitation (vide = inscription libre)", texts: "Textes", tagline: "Accroche",
   cheers: "Encouragements (un par ligne)", goalDone: "Objectif atteint", goalLeft: "Objectif en cours ({n} = séances restantes)",
   emptyWeek: "Semaine vide", library: "Catégories de la bibliothèque", muscles: "Groupes musculaires", equipment: "Matériel", key: "Code",
-  comebackBonus: "Bonus de retour", comebackDays: "Pause donnant droit au bonus de retour (jours)", surpriseChance: "Chance de bonus surprise (0,12 = 12 %)",
+  comebackBonus: "Bonus de retour", comebackDays: "Pause donnant droit au bonus de retour (jours)", backdateHours: "Saisie après coup : délai maximum (heures, même semaine)", surpriseChance: "Chance de bonus surprise (0,12 = 12 %)",
   surpriseBonus: "Bonus surprise", goalBonus: "Bonus objectif perso réussi", challengeDayXp: "XP par jour de défi validé",
   challengeBonus: "Bonus défi réussi", challengeJokersPerWeek: "Jokers par semaine dans un défi", duelWinBonus: "Bonus duel gagné",
-  badges: "Badges (type : sessions, minutes, streak, records, level, early, late, goals, challenges, duels, weeklyGoals, comebacks)",
+  badges: "Badges",
   icon: "Icône", name: "Nom", description: "Description", type: "Type", value: "Seuil", param: "Heure (early/late)",
   forfeits: "Gages (un par ligne)", schedule: "Rappels et récap (heures de Paris)", reminderDays: "Jours de rappel par défaut (0 = lundi … 6 = dimanche, un par ligne)",
   reminderTime: "Heure du rappel par défaut", saturdayTime: "Rappel du samedi si objectif non atteint", dangerTime: "Alerte objectif en danger",
   recapTime: "Récap du dimanche", habit: "Habitude", weeks: "Semaines pour ancrer une habitude", reminder: "Texte du rappel",
   saturday: "Texte du samedi ({n} = séances restantes)", danger: "Texte objectif en danger ({n})", "texts.habit": "Texte habitude", "goal.max": "Maximum"
 };
+// Ordre d'affichage : celui des libellés ci-dessus (les clés JSON arrivent triées par ordre alphabétique)
+const ORDER = Object.keys(LABELS);
+const ordered = (keys) => keys.slice().sort((a, b) => (ORDER.indexOf(a) + 1 || 999) - (ORDER.indexOf(b) + 1 || 999));
+const ROW_ORDER = ["key", "icon", "name", "label", "title", "from", "max", "coef", "description", "type", "value", "param", "xp"];
+const rowOrdered = (keys) => keys.slice().sort((a, b) => (ROW_ORDER.indexOf(a) + 1 || 99) - (ROW_ORDER.indexOf(b) + 1 || 99));
 const lab = (path) => LABELS[path] || LABELS[path.split(".").pop()] || path.split(".").pop();
 const TRACK = { weight: "Répétitions et charge", reps: "Répétitions", time: "Temps de maintien", skill: "Paliers de progression" };
 
@@ -36,13 +42,19 @@ function field(path, v) {
   if (Array.isArray(v) && v.every((x) => typeof x === "string"))
     return html`<label class="field"><span>${lab(path)}</span><textarea name="${path}" data-t="lines" rows="${Math.max(3, v.length)}">${v.join("\n")}</textarea></label>`;
   if (Array.isArray(v)) {
-    const keys = Object.keys(v[0] || {});
-    return html`<div class="field"><span>${lab(path)}</span><div class="rows-wrap"><table class="rows"><thead><tr>${keys.map((k) => html`<th>${lab(k)}</th>`)}<th></th></tr></thead><tbody>
-      ${v.map((row, i) => html`<tr>${keys.map((k) => html`<td>${input(`${path}.${i}.${k}`, row[k])}</td>`)}
-        <td><button type="button" class="icon-btn" data-act="delRow" data-path="${path}" data-i="${i}" aria-label="Supprimer la ligne">−</button></td></tr>`)}
-      </tbody></table></div><button type="button" class="btn ghost small" data-act="addRow" data-path="${path}">Ajouter une ligne</button></div>`;
+    const hint = path === "badges" ? html`<small class="muted">Types : sessions, minutes, streak, records, level, early, late, goals, challenges, duels, weeklyGoals, comebacks.</small>` : "";
+    const keys = rowOrdered(Object.keys(v[0] || {}));
+    const del = (i) => html`<button type="button" class="icon-btn" data-act="delRow" data-path="${path}" data-i="${i}" aria-label="Supprimer la ligne">−</button>`;
+    const add = html`<button type="button" class="btn ghost small" data-act="addRow" data-path="${path}">Ajouter une ligne</button>`;
+    // Peu de colonnes : petit tableau qui tient dans l'écran. Beaucoup (badges) : une fiche par ligne.
+    if (keys.length <= 3) return html`<div class="field"><span>${lab(path)}</span><table class="rows"><thead><tr>${keys.map((k) => html`<th>${lab(k)}</th>`)}<th></th></tr></thead><tbody>
+      ${v.map((row, i) => html`<tr>${keys.map((k) => html`<td>${input(`${path}.${i}.${k}`, row[k])}</td>`)}<td>${del(i)}</td></tr>`)}
+      </tbody></table>${add}</div>`;
+    return html`<div class="field"><span>${lab(path)}</span>${hint}<div class="row-cards">
+      ${v.map((row, i) => html`<div class="row-card"><div class="row-card-grid">${keys.map((k) => html`<label class="${k === "description" || k === "name" ? "wide" : ""}"><small>${k === "xp" ? "XP" : lab(k)}</small>${input(`${path}.${i}.${k}`, row[k])}</label>`)}</div>${del(i)}</div>`)}
+      </div>${add}</div>`;
   }
-  if (v && typeof v === "object") return html`<fieldset><legend>${lab(path)}</legend>${Object.keys(v).map((k) => field(`${path}.${k}`, v[k]))}</fieldset>`;
+  if (v && typeof v === "object") return html`<fieldset><legend>${lab(path)}</legend>${ordered(Object.keys(v)).map((k) => field(`${path}.${k}`, v[k]))}</fieldset>`;
   return html`<label class="field"><span>${lab(path)}</span>${input(path, v)}</label>`;
 }
 const input = (path, v) => typeof v === "number"
@@ -72,9 +84,11 @@ function collect(form) {
 }
 const getPath = (obj, path) => path.split(".").reduce((o, k) => o?.[k], obj);
 const configForm = (c, value = c.value) => html`
-  <form class="card stack config" data-act="saveConfig" data-id="${c.id}" data-key="${c.key}">
-    <h3>${lab(c.key)}</h3>${typeof value === "object" && !Array.isArray(value) ? Object.keys(value).map((k) => field(`${c.key}.${k}`, value[k])) : field(c.key, value)}
+  <form class="stack config" data-act="saveConfig" data-id="${c.id}" data-key="${c.key}">
+    ${typeof value === "object" && !Array.isArray(value) ? ordered(Object.keys(value)).map((k) => field(`${c.key}.${k}`, value[k])) : field(c.key, value)}
     <button class="btn primary" type="submit">Enregistrer</button></form>`;
+/** Une section repliable par réglage, pour ne pas dérouler 8 000 px de formulaire. */
+const configSection = (c) => html`<details class="config-section"><summary>${lab(c.key)}</summary>${configForm(c)}</details>`;
 function reshape(btn, fn) {
   const form = btn.closest("form"), c = configs.find((x) => x.id === form.dataset.id);
   const value = collect(form);
@@ -86,12 +100,12 @@ function reshape(btn, fn) {
 const tabs = { config: "Paramètres", types: "Types de séance", exercises: "Exercices", members: "Membres" };
 const panels = {
   config: () => html`<p class="muted small">Les téléphones récupèrent les nouveaux réglages à la prochaine ouverture de l'appli.</p>
-    ${configs.map((c) => configForm(c))}`,
+    ${ordered(configs.map((c) => c.key)).map((k) => configSection(configs.find((c) => c.key === k)))}`,
   types: () => html`
     ${state.types.map((t) => html`<form class="row-form card" data-act="saveType" data-id="${t.id}">
       <input name="icon" value="${t.icon}" aria-label="Icône" class="w-icon"><input name="name" value="${t.name}" aria-label="Nom" required>
       <input name="order" type="number" value="${t.order}" aria-label="Ordre" class="w-num">
-      <button class="btn small" type="submit">Enregistrer</button><button type="button" class="icon-btn" data-act="delType" data-id="${t.id}" aria-label="Supprimer">−</button></form>`)}
+      <button class="btn small" type="submit">OK</button><button type="button" class="icon-btn" data-act="delType" data-id="${t.id}" aria-label="Supprimer">−</button></form>`)}
     <form class="row-form card" data-act="saveType"><input name="icon" placeholder="🏃" class="w-icon" aria-label="Icône">
       <input name="name" placeholder="Nouveau type" required aria-label="Nom"><input name="order" type="number" value="${state.types.length}" class="w-num" aria-label="Ordre">
       <button class="btn small" type="submit">Ajouter</button></form>`,

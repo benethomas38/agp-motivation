@@ -12,8 +12,9 @@ let duelCounts = {};
 async function countDuels() {
   duelCounts = {};
   await Promise.all(state.duels.filter((d) => d.status === "active").flatMap((d) => [d.challenger, d.opponent].map(async (u) => {
+    // Compte les séances FAITES depuis le début du duel (heure réelle), comme le serveur
     const l = await pb.list("sessions", { filter: pb.f("user = {:u} && counted = true && void = false && created >= {:t}", { u, t: d.startedAt }) });
-    duelCounts[d.id + u] = l.length;
+    duelCounts[d.id + u] = l.filter((s) => R.sessionTime(s) >= R.sessionTime({ created: d.startedAt })).length;
   })));
 }
 

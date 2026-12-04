@@ -72,10 +72,12 @@ Voir **`docs/VPS.md`** : vérifier le VPS, DNS, installation initiale, puis à c
 
 ## Règles du jeu : choix faits là où le cahier des charges laissait la place
 
-- **Bonus d'objectif (+100)** versé dès que l'objectif de la semaine est atteint (pas le dimanche), une seule fois par semaine.
-- **Bonus de série** : multiplie l'XP des séances (pas le bonus d'objectif), selon le nombre de semaines réussies d'affilée *avant* la semaine en cours.
+- **Effort** = minutes × coefficient de ressenti (0,8 / 1 / 1,2 / 1,4). Au-delà de 60 min, les minutes comptent à moitié (180 min max) : une longue séance rapporte plus, sans écraser le reste.
+- **Bonus d'objectif** : 35 XP par séance visée (objectif 3 → +105, objectif 5 → +175), versé dès que l'objectif de la semaine est atteint, une seule fois par semaine. Viser plus haut rapporte plus.
+- **Bonus de série** : multiplie l'XP des séances (pas le bonus d'objectif), selon le nombre de semaines réussies d'affilée *avant* la semaine en cours. Plafonné à +30 %.
 - **Records** : charge = 1RM estimé (formule d'Epley), donc plus de répétitions à la même charge comptent ; maintien = secondes ; paliers = palier puis volume. La première fois qu'on note un exercice, ce n'est pas un record « battu ». Le bonus de +30 est versé une fois par séance.
-- **Date de séance** = moment de la validation (pas de saisie a posteriori, pour garder la semaine et la limite quotidienne simples et justes).
+- **Heure de séance** : par défaut le moment de la validation ; on peut indiquer « plus tôt » ou « hier » (48 h maximum, réglable, et dans la semaine en cours pour que récap et gages restent justes). Semaine, jour, limite quotidienne, bonus de retour et duels se calculent sur l'heure réelle. Les badges Lève-tôt / Oiseau de nuit ne comptent que les séances publiées dans la demi-heure.
+- **Séances types** : chacun enregistre ses modèles (type, durée, ressenti, exercices et séries) et les recharge en un geste dans *Séance*. Perso, invisibles des autres.
 - **Contestation** : il faut la majorité stricte des *autres* membres (2 sur 3 à trois membres) ; réglable. Une séance contestée compte quand même dans la limite de 2 par jour.
 - **Suppression** : un membre ne peut pas supprimer ses séances (l'XP ne fait que monter) ; il peut modifier note et photo. Un admin peut supprimer depuis le tableau de bord PocketBase.
 - **Code d'invitation** facultatif pour empêcher les inconnus de s'inscrire.

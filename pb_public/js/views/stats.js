@@ -1,6 +1,6 @@
 // Statistiques : séances et minutes par semaine, progression par exercice, records, historique complet.
 import { pb } from "../pb.js";
-import { html, fmt, str, $ } from "../ui.js";
+import { html, fmt, str, $, doneAt } from "../ui.js";
 import { state, user, type } from "../store.js";
 
 const R = window.Rules;
@@ -67,7 +67,7 @@ function progression() {
   const pts = [];
   [...sessions].reverse().filter((s) => !s.void).forEach((s) => s.exercises.filter((e) => e.exercise === exId).forEach((e) => {
     const b = best(e);
-    if (b) pts.push({ t: new Date(s.created.replace(" ", "T")).getTime(), ...b });
+    if (b) pts.push({ t: new Date(doneAt(s).replace(" ", "T")).getTime(), ...b });
   }));
   return html`<label class="field"><span>Exercice</span><select id="ex-select">${ids.map((id) => html`<option value="${id}" ${id === exId ? "selected" : ""}>${done[id]}</option>`)}</select></label>
     ${chartBox(`Progression, ${pts[0]?.unit || ""}`, line(pts, pts[0]?.unit), pts.map((p) => [fmt.short(new Date(p.t)), p.label]), ["Date", "Meilleure série"])}`;
@@ -93,7 +93,7 @@ export default {
       <section><h2>Progression par exercice</h2><div id="progression">${progression()}</div></section>
       <section><h2>Historique complet</h2>
         <table class="data history-table"><thead><tr><th>Date</th><th>Séance</th><th>Durée</th><th>XP</th></tr></thead><tbody>
-        ${sessions.map((s) => html`<tr><td><a href="#/s/${s.id}">${fmt.short(s.created)}</a></td><td>${type(s.type)?.name || "Séance"}</td>
+        ${sessions.map((s) => html`<tr><td><a href="#/s/${s.id}">${fmt.short(doneAt(s))}</a></td><td>${type(s.type)?.name || "Séance"}</td>
           <td>${fmt.mins(s.duration)}</td><td>${s.void ? "contestée" : s.xp}</td></tr>`)}</tbody></table></section>
     </main>`;
   },

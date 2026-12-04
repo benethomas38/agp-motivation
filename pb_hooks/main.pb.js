@@ -13,6 +13,8 @@ onRecordCreate((e) => require(`${__hooks}/lib/server.js`).sessionScore(e), "sess
 onRecordAfterCreateSuccess((e) => require(`${__hooks}/lib/server.js`).sessionCreated(e), "sessions");
 onRecordUpdateRequest((e) => require(`${__hooks}/lib/server.js`).sessionUpdateRequest(e), "sessions");
 onRecordAfterDeleteSuccess((e) => require(`${__hooks}/lib/server.js`).sessionDeleted(e), "sessions");
+onRecordCreateRequest((e) => require(`${__hooks}/lib/server.js`).templateRequest(e), "session_templates");
+onRecordUpdateRequest((e) => require(`${__hooks}/lib/server.js`).templateRequest(e), "session_templates");
 routerAdd("POST", "/api/spot/sessions/{id}/contest", (e) => require(`${__hooks}/lib/server.js`).contest(e), $apis.requireAuth("users"));
 
 // Chat, fil, réactions, commentaires, notifications : l'auteur est toujours le membre connecté
